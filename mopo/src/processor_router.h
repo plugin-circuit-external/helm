@@ -56,6 +56,9 @@ namespace mopo {
 
       virtual bool isPolyphonic(const Processor* processor) const;
 
+      virtual void updateRouting() override;
+      virtual void allocateMemory() override;
+
       virtual ProcessorRouter* getMonoRouter();
       virtual ProcessorRouter* getPolyRouter();
 

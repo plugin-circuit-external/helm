@@ -17,17 +17,21 @@
 #include "synth_base.h"
 
 #include "load_save.h"
-#include "startup.h"
+#if !HEADLESS
+#include "file_dialog.h"
 #include "synth_gui_interface.h"
+#endif
 #include "utils.h"
 
 #define OUTPUT_WINDOW_MIN_NOTE 16.0
 
 SynthBase::SynthBase() {
   controls_ = engine_.getControls();
+  for (auto& control : controls_)
+    shared_values_[control.first] = std::make_unique<mopo::SharedValue>(control.second);
 
-  keyboard_state_ = new MidiKeyboardState();
-  midi_manager_ = new MidiManager(this, keyboard_state_, &save_info_, this);
+  keyboard_state_ = std::make_unique<MidiKeyboardState>();
+  midi_manager_ = std::make_unique<MidiManager>(this, keyboard_state_.get(), &save_info_, this);
 
   last_played_note_ = 0.0;
   last_num_pressed_ = 0;
@@ -37,11 +41,10 @@ SynthBase::SynthBase() {
   memory_input_offset_ = 0;
   memory_index_ = 0;
 
-  Startup::doStartupChecks(midi_manager_);
 }
 
 void SynthBase::valueChanged(const std::string& name, mopo::mopo_float value) {
-  value_change_queue_.enqueue(mopo::control_change(controls_[name], value));
+  shared_values_.at(name)->set(value);
 }
 
 void SynthBase::valueChangedInternal(const std::string& name, mopo::mopo_float value) {
@@ -50,24 +53,19 @@ void SynthBase::valueChangedInternal(const std::string& name, mopo::mopo_float v
 }
 
 void SynthBase::valueChangedThroughMidi(const std::string& name, mopo::mopo_float value) {
-  controls_[name]->set(value);
-  ValueChangedCallback* callback = new ValueChangedCallback(this, name, value);
+  valueChanged(name, value);
   setValueNotifyHost(name, value);
-  callback->post();
-}
-
-void SynthBase::patchChangedThroughMidi(File patch) {
-  SynthGuiInterface* gui_interface = getGuiInterface();
-  if (gui_interface) {
-    gui_interface->updateFullGui();
-    gui_interface->notifyFresh();
-  }
 }
 
 void SynthBase::valueChangedExternal(const std::string& name, mopo::mopo_float value) {
   valueChanged(name, value);
-  ValueChangedCallback* callback = new ValueChangedCallback(this, name, value);
-  callback->post();
+#if !HEADLESS
+  SynthGuiInterface* gui_interface = getGuiInterface();
+  if (gui_interface) {
+    gui_interface->updateGuiControl(name, value);
+    gui_interface->notifyChange();
+  }
+#endif
 }
 
 void SynthBase::changeModulationAmount(const std::string& source,
@@ -75,10 +73,12 @@ void SynthBase::changeModulationAmount(const std::string& source,
                                        mopo::mopo_float amount) {
   mopo::ModulationConnection* connection = getConnection(source, destination);
   if (connection == nullptr && amount != 0.0)
-    connection = modulation_bank_.get(source, destination);
+    connection = canModulate(source, destination) ? modulation_bank_.get(source, destination) : nullptr;
 
   if (connection)
     setModulationAmount(connection, amount);
+  if (on_modulation)
+    on_modulation(source, destination, amount);
 }
 
 mopo::ModulationConnection* SynthBase::getConnection(const std::string& source,
@@ -90,24 +90,84 @@ mopo::ModulationConnection* SynthBase::getConnection(const std::string& source,
   return nullptr;
 }
 
+SynthBase::RoutingBatch::RoutingBatch(SynthBase& s) : synth(s) {
+  synth.getCriticalSection().enter();
+  synth.num_routing_batches_++;
+}
+
+SynthBase::RoutingBatch::~RoutingBatch() {
+  if (--synth.num_routing_batches_ == 0) {
+#if HEADLESS
+    synth.engine_.updateRouting();
+#endif
+    synth.allocateStutter();
+  }
+  synth.getCriticalSection().exit();
+}
+
 void SynthBase::setModulationAmount(mopo::ModulationConnection* connection,
                                     mopo::mopo_float amount) {
-  if (amount == 0.0) {
-    modulation_bank_.recycle(connection);
-    mod_connections_.erase(connection);
+  bool connected = mod_connections_.count(connection);
+  if (amount != 0.0 && connected) {
+    connection->shared_amount.set(amount);
+    return;
   }
-  else if (mod_connections_.count(connection) == 0)
+  if (amount == 0.0 && !connected)
+    return;
+
+  // Changing the graph allocates, so it doesn't happen on the audio thread, which is silent if it comes by meanwhile.
+  RoutingBatch batch(*this);
+  connection->shared_amount.set(amount);
+  connection->shared_amount.apply();
+#if HEADLESS
+  if (amount == 0.0)
+    engine_.disconnectModulation(connection);
+  else
+    engine_.connectModulation(connection);
+#endif
+
+  if (amount == 0.0) {
+    mod_connections_.erase(connection);
+    modulation_bank_.recycle(connection);
+  }
+  else
     mod_connections_.insert(connection);
-  modulation_change_queue_.enqueue(mopo::modulation_change(connection, amount));
 }
 
 void SynthBase::disconnectModulation(mopo::ModulationConnection* connection) {
+  std::string source = connection->source, destination = connection->destination;
   setModulationAmount(connection, 0.0);
+  if (on_modulation)
+    on_modulation(source, destination, 0.0);
 }
 
 void SynthBase::clearModulations() {
+  RoutingBatch batch(*this);
   while (mod_connections_.size())
-    disconnectModulation(*mod_connections_.begin());
+    setModulationAmount(*mod_connections_.begin(), 0.0);
+}
+
+bool SynthBase::canModulate(const std::string& source, const std::string& destination) {
+  return engine_.getModulationSource(source) && engine_.getMonoModulationSwitch(destination) &&
+         engine_.getMonoModulationDestination(destination);
+}
+
+bool SynthBase::needsMainThread() {
+  return midi_manager_->needsMainThread() || (!stutter_allocated_ && shared_values_.at("stutter_on")->get() != 0.0);
+}
+
+void SynthBase::allocateStutter() {
+#if HEADLESS
+  if (!stutter_allocated_ && getSharedValue("stutter_on") != 0.0) {
+    stutter_allocated_ = true;
+    engine_.allocateMemory();
+  }
+#endif
+}
+
+bool SynthBase::runMainThread() {
+  allocateStutter();
+  return midi_manager_->runMainThread();
 }
 
 int SynthBase::getNumModulations(const std::string& destination) {
@@ -140,25 +200,24 @@ SynthBase::getDestinationConnections(const std::string& destination) {
 }
 
 mopo::Output* SynthBase::getModSource(const std::string& name) {
-  ScopedLock lock(getCriticalSection());
   return engine_.getModulationSource(name);
 }
 
 var SynthBase::saveToVar(String author) {
   save_info_["author"] = author;
-  return LoadSave::stateToVar(this, save_info_, getCriticalSection());
+  return LoadSave::stateToVar(this, save_info_);
 }
 
 void SynthBase::loadInitPatch() {
-  getCriticalSection().enter();
+  RoutingBatch batch(*this);
   LoadSave::initSynth(this, save_info_);
-  getCriticalSection().exit();
+  loaded_ = true;
 }
 
 void SynthBase::loadFromVar(juce::var state) {
-  getCriticalSection().enter();
+  RoutingBatch batch(*this);
   LoadSave::varToState(this, save_info_, state);
-  getCriticalSection().exit();
+  loaded_ = true;
 }
 
 bool SynthBase::loadFromFile(File patch) {
@@ -170,25 +229,27 @@ bool SynthBase::loadFromFile(File patch) {
     setFolderName(parent.getFileNameWithoutExtension());
     setPatchName(patch.getFileNameWithoutExtension());
 
+#if !HEADLESS
     SynthGuiInterface* gui_interface = getGuiInterface();
     if (gui_interface) {
       gui_interface->updateFullGui();
       gui_interface->notifyFresh();
     }
+#endif
 
     return true;
   }
   return false;
 }
 
-bool SynthBase::exportToFile() {
-  File active_file = getActiveFile();
-  FileChooser save_box("Export Patch", File(), String("*.") + mopo::PATCH_EXTENSION);
-  if (!save_box.browseForFileToSave(true))
-    return false;
-
-  saveToFile(save_box.getResult());
-  return true;
+void SynthBase::exportToFile(Component* owner, std::function<void()> done) {
+#if !HEADLESS
+  File suggestion = File::getSpecialLocation(File::userHomeDirectory).getChildFile(save_info_["patch_name"]);
+  browseForFileToSave(owner, "Export Patch", suggestion, mopo::PATCH_EXTENSION, [this, done](const File& file) {
+    saveToFile(file);
+    done();
+  });
+#endif
 }
 
 bool SynthBase::saveToFile(File patch) {
@@ -199,11 +260,13 @@ bool SynthBase::saveToFile(File patch) {
   setFolderName(parent.getFileNameWithoutExtension());
   setPatchName(patch.getFileNameWithoutExtension());
 
+#if !HEADLESS
   SynthGuiInterface* gui_interface = getGuiInterface();
   if (gui_interface) {
     gui_interface->updateFullGui();
     gui_interface->notifyFresh();
   }
+#endif
 
   if (patch.replaceWithText(JSON::toString(saveToVar(save_info_["author"])))) {
     active_file_ = patch;
@@ -244,43 +307,20 @@ void SynthBase::processAudio(AudioSampleBuffer* buffer, int channels, int sample
 }
 
 void SynthBase::processMidi(MidiBuffer& midi_messages, int start_sample, int end_sample) {
-  MidiBuffer::Iterator midi_iter(midi_messages);
-  MidiMessage midi_message;
-  int midi_sample = 0;
   bool process_all = end_sample == 0;
-  while (midi_iter.getNextEvent(midi_message, midi_sample)) {
-    if (process_all || (midi_sample >= start_sample && midi_sample < end_sample))
-      midi_manager_->processMidiMessage(midi_message, midi_sample - start_sample);
+  for (const auto event : midi_messages) {
+    if (process_all || (event.samplePosition >= start_sample && event.samplePosition < end_sample))
+      midi_manager_->processMidiMessage(event.getMessage(), event.samplePosition - start_sample);
   }
-}
-
-void SynthBase::processKeyboardEvents(MidiBuffer& buffer, int num_samples) {
-  MidiBuffer keyboard_messages;
-  midi_manager_->replaceKeyboardMessages(keyboard_messages, num_samples);
-  midi_manager_->replaceKeyboardMessages(buffer, num_samples);
-
-  processMidi(keyboard_messages);
 }
 
 void SynthBase::processControlChanges() {
-  mopo::control_change change;
-  while (getNextControlChange(change))
-    change.first->set(change.second);
+  for (auto& value : shared_values_)
+    value.second->apply();
 }
 
 void SynthBase::processModulationChanges() {
-  mopo::modulation_change change;
-  while (getNextModulationChange(change)) {
-    mopo::ModulationConnection* connection = change.first;
-    mopo::mopo_float amount = change.second;
-    connection->amount.set(amount);
-
-    bool active = engine_.isModulationActive(connection);
-    if (active && amount == 0.0)
-      engine_.disconnectModulation(connection);
-    else if (!active && amount)
-      engine_.connectModulation(connection);
-  }
+  engine_.applyModulationAmounts();
 }
 
 void SynthBase::updateMemoryOutput(int samples, const mopo::mopo_float* left,
@@ -326,14 +366,20 @@ void SynthBase::updateMemoryOutput(int samples, const mopo::mopo_float* left,
 }
 
 void SynthBase::armMidiLearn(const std::string& name) {
+  if (on_command)
+    on_command("midi_learn_arm", name);
   midi_manager_->armMidiLearn(name);
 }
 
 void SynthBase::cancelMidiLearn() {
+  if (on_command)
+    on_command("midi_learn_cancel", "");
   midi_manager_->cancelMidiLearn();
 }
 
 void SynthBase::clearMidiLearn(const std::string& name) {
+  if (on_command)
+    on_command("midi_learn_clear", name);
   midi_manager_->clearMidiLearn(name);
 }
 
@@ -363,14 +409,4 @@ String SynthBase::getPatchName() {
 
 String SynthBase::getFolderName() {
   return save_info_["folder_name"];
-}
-
-void SynthBase::ValueChangedCallback::messageCallback() {
-  if (listener) {
-    SynthGuiInterface* gui_interface = listener->getGuiInterface();
-    if (gui_interface) {
-      gui_interface->updateGuiControl(control_name, value);
-      gui_interface->notifyChange();
-    }
-  }
 }

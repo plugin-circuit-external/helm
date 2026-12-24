@@ -16,6 +16,9 @@
 
 #include "load_save.h"
 #include "JuceHeader.h"
+#if !HEADLESS
+#include "file_dialog.h"
+#endif
 #include "helm_common.h"
 #include "midi_manager.h"
 #include "synth_base.h"
@@ -48,14 +51,12 @@ namespace {
 } // namespace
 
 var LoadSave::stateToVar(SynthBase* synth,
-                         std::map<std::string, String>& save_info,
-                         const CriticalSection& critical_section) {
+                         std::map<std::string, String>& save_info) {
   mopo::control_map controls = synth->getControls();
   DynamicObject* settings_object = new DynamicObject();
 
-  ScopedLock lock(critical_section);
   for (auto& control : controls)
-    settings_object->setProperty(String(control.first), control.second->value());
+    settings_object->setProperty(String(control.first), synth->getSharedValue(control.first));
 
   std::set<mopo::ModulationConnection*> modulations = synth->getModulationConnections();
   Array<var> modulation_states;
@@ -63,7 +64,7 @@ var LoadSave::stateToVar(SynthBase* synth,
     DynamicObject* mod_object = new DynamicObject();
     mod_object->setProperty("source", connection->source.c_str());
     mod_object->setProperty("destination", connection->destination.c_str());
-    mod_object->setProperty("amount", connection->amount.value());
+    mod_object->setProperty("amount", connection->shared_amount.get());
     modulation_states.add(mod_object);
   }
 
@@ -87,11 +88,10 @@ void LoadSave::loadControls(SynthBase* synth,
     String name = control.first;
     if (properties.contains(name)) {
       mopo::mopo_float value = properties[name];
-      control.second->set(value);
+      synth->valueChanged(control.first, value);
     }
     else {
-      mopo::ValueDetails details = mopo::Parameters::getDetails(name.toStdString());
-      control.second->set(details.default_value);
+      synth->valueChanged(control.first, mopo::Parameters::getDetails(control.first).default_value);
     }
   }
 }
@@ -99,14 +99,18 @@ void LoadSave::loadControls(SynthBase* synth,
 void LoadSave::loadModulations(SynthBase* synth,
                                const Array<var>* modulations) {
   synth->clearModulations();
-  var* modulation = modulations->begin();
+  if (modulations == nullptr)
+    return;
 
-  for (; modulation != modulations->end(); ++modulation) {
-    DynamicObject* mod = modulation->getDynamicObject();
+  for (const var& modulation : *modulations) {
+    DynamicObject* mod = modulation.getDynamicObject();
+    if (mod == nullptr)
+      continue;
     std::string source = mod->getProperty("source").toString().toStdString();
     std::string destination = mod->getProperty("destination").toString().toStdString();
-    mopo::ModulationConnection* connection = synth->getModulationBank().get(source, destination);
-    synth->setModulationAmount(connection, mod->getProperty("amount"));
+    mopo::mopo_float amount = mod->getProperty("amount");
+    if (amount != 0.0 && synth->canModulate(source, destination))
+      synth->setModulationAmount(synth->getModulationBank().get(source, destination), amount);
   }
 }
 
@@ -126,8 +130,7 @@ void LoadSave::initSynth(SynthBase* synth, std::map<std::string, String>& save_i
 
   mopo::control_map controls = synth->getControls();
   for (auto& control : controls) {
-    mopo::ValueDetails details = mopo::Parameters::getDetails(control.first);
-    control.second->set(details.default_value);
+    synth->valueChanged(control.first, mopo::Parameters::getDetails(control.first).default_value);
   }
 
   save_info["author"] = "";
@@ -158,7 +161,11 @@ void LoadSave::varToState(SynthBase* synth,
 
   var settings = properties["settings"];
   DynamicObject* settings_object = settings.getDynamicObject();
+  if (settings_object == nullptr)
+    return;
   NamedValueSet settings_properties = settings_object->getProperties();
+  if (!settings_properties["modulations"].isArray())
+    settings_properties.set("modulations", Array<var>());
   Array<var>* modulations = settings_properties["modulations"].getArray();
 
   // After 0.5.0 mixer was added and osc_mix was removed. And scaling of oscillators was changed.
@@ -178,6 +185,8 @@ void LoadSave::varToState(SynthBase* synth,
     Array<DynamicObject*> new_modulations;
     for (; modulation != modulations->end(); ++modulation) {
       DynamicObject* mod = modulation->getDynamicObject();
+      if (mod == nullptr)
+        continue;
       String destination = mod->getProperty("destination").toString();
 
       if (destination == "osc_mix") {
@@ -283,6 +292,8 @@ void LoadSave::varToState(SynthBase* synth,
     var* modulation = modulations->begin();
     for (; modulation != modulations->end(); ++modulation) {
       DynamicObject* mod = modulation->getDynamicObject();
+      if (mod == nullptr)
+        continue;
       String destination = mod->getProperty("destination").toString();
 
       if (destination == "filter_saturation") {
@@ -351,19 +362,13 @@ String LoadSave::getLicense(var state) {
   return "";
 }
 
+// The user's folder. The editor and the module keep it the same on both sides (wclap/sync.h).
+File LoadSave::getDataDirectory() {
+  return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Helm");
+}
+
 File LoadSave::getConfigFile() {
-  PropertiesFile::Options config_options;
-  config_options.applicationName = "Helm";
-  config_options.osxLibrarySubFolder = "Application Support";
-  config_options.filenameSuffix = "config";
-
-#ifdef LINUX
-  config_options.folderName = "." + String(ProjectInfo::projectName).toLowerCase();
-#else
-  config_options.folderName = String(ProjectInfo::projectName).toLowerCase();
-#endif
-
-  return config_options.getDefaultFile();
+  return getDataDirectory().getChildFile("settings.config");
 }
 
 var LoadSave::getConfigVar() {
@@ -560,8 +565,7 @@ void LoadSave::loadConfig(MidiManager* midi_manager, mopo::StringLayout* layout)
 }
 
 bool LoadSave::isInstalled() {
-  File factory_bank = getFactoryBankDirectory();
-  return factory_bank.exists();
+  return true;
 }
 
 bool LoadSave::wasUpgraded() {
@@ -696,38 +700,11 @@ std::pair<wchar_t, wchar_t> LoadSave::getComputerKeyboardOctaveControls() {
 }
 
 File LoadSave::getFactoryBankDirectory() {
-  File patch_dir = File("");
-#ifdef LINUX
-  patch_dir = File(LINUX_FACTORY_PATCH_DIRECTORY);
-#elif defined(__APPLE__)
-  File data_dir = File::getSpecialLocation(File::commonApplicationDataDirectory);
-  patch_dir = data_dir.getChildFile(String("Audio/Presets/") + "Helm");
-#elif defined(_WIN32)
-  File data_dir = File::getSpecialLocation(File::commonDocumentsDirectory);
-  patch_dir = data_dir.getChildFile("Helm/Patches");
-#endif
-
-  return patch_dir;
+  return getBankDirectory().getChildFile("Factory Presets");
 }
 
 File LoadSave::getBankDirectory() {
-  if (!isInstalled())
-    return File("../../../patches");
-
-  File patch_dir = File("");
-#ifdef LINUX
-  patch_dir = File(LINUX_BANK_DIRECTORY);
-#elif defined(__APPLE__)
-  File data_dir = File::getSpecialLocation(File::userApplicationDataDirectory);
-  patch_dir = data_dir.getChildFile(String("Audio/Presets/") + "Helm");
-#elif defined(_WIN32)
-  File documents_dir = File::getSpecialLocation(File::userDocumentsDirectory);
-  File parent_dir = documents_dir.getChildFile("Helm");
-  if (!parent_dir.exists())
-    parent_dir.createDirectory();
-  patch_dir = parent_dir.getChildFile("Patches");
-#endif
-
+  File patch_dir = getDataDirectory().getChildFile("Patches");
   if (!patch_dir.exists())
     patch_dir.createDirectory();
   return patch_dir;
@@ -750,33 +727,32 @@ File LoadSave::getDidPayInitiallyFile() {
   return bank_dir.getChildFile(DID_PAY_FILE);
 }
 
-void LoadSave::exportBank(String bank_name) {
-  File banks_dir = getBankDirectory();
-  File bank = banks_dir.getChildFile(bank_name);
-  Array<File> patches;
-  bank.findChildFiles(patches, File::findFiles, true, String("*.") + mopo::PATCH_EXTENSION);
-  ZipFile::Builder zip_builder;
+#if !HEADLESS
+void LoadSave::exportBank(Component* owner, String bank_name) {
+  File suggestion = File::getSpecialLocation(File::userHomeDirectory).getChildFile(bank_name);
+  browseForFileToSave(owner, "Export Bank As", suggestion, EXPORTED_BANK_EXTENSION, [bank_name](const File& file) {
+    File banks_dir = getBankDirectory();
+    Array<File> patches;
+    banks_dir.getChildFile(bank_name).findChildFiles(patches, File::findFiles, true,
+                                                     String("*.") + mopo::PATCH_EXTENSION);
+    ZipFile::Builder zip_builder;
+    for (File patch : patches)
+      zip_builder.addFile(patch, 2, patch.getRelativePathFrom(banks_dir));
 
-  for (File patch : patches)
-    zip_builder.addFile(patch, 2, patch.getRelativePathFrom(banks_dir));
-
-  FileChooser save_box("Export Bank As", File::getSpecialLocation(File::userHomeDirectory),
-                       String("*.") + EXPORTED_BANK_EXTENSION);
-  if (save_box.browseForFileToSave(true)) {
-    FileOutputStream out_stream(save_box.getResult().withFileExtension(EXPORTED_BANK_EXTENSION));
-    double *progress = nullptr;
-    zip_builder.writeToStream(out_stream, progress);
-  }
+    file.deleteFile();
+    FileOutputStream out_stream(file);
+    zip_builder.writeToStream(out_stream, nullptr);
+  });
 }
 
-void LoadSave::importBank() {
-  FileChooser open_box("Import Bank", File::getSpecialLocation(File::userHomeDirectory),
-                       String("*.") + EXPORTED_BANK_EXTENSION);
-  if (open_box.browseForFileToOpen()) {
-    ZipFile zip_file(open_box.getResult());
-    zip_file.uncompressTo(getBankDirectory());
-  }
+void LoadSave::importBank(Component* owner, std::function<void()> done) {
+  browseForFileToOpen(owner, "Import Bank", File::getSpecialLocation(File::userHomeDirectory),
+                      String("*.") + EXPORTED_BANK_EXTENSION, [done](const File& file) {
+    ZipFile(file).uncompressTo(getBankDirectory());
+    done();
+  });
 }
+#endif
 
 int LoadSave::compareVersionStrings(String a, String b) {
   a.trim();
@@ -889,18 +865,4 @@ Array<File> LoadSave::getAllPatches() {
   }
 
   return patches;
-}
-
-File LoadSave::loadPatch(int bank_index, int folder_index, int patch_index,
-                         SynthBase* synth, std::map<std::string, String>& save_info) {
-  File patch = getPatchFile(bank_index, folder_index, patch_index);
-  loadPatchFile(patch, synth, save_info);
-  return patch;
-}
-
-void LoadSave::loadPatchFile(File file, SynthBase* synth,
-                             std::map<std::string, String>& save_info) {
-  var parsed_json_state;
-  if (JSON::parse(file.loadFileAsString(), parsed_json_state).wasOk())
-    varToState(synth, save_info, parsed_json_state);
 }

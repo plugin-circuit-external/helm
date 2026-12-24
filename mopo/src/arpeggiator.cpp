@@ -34,6 +34,10 @@ namespace mopo {
     MOPO_ASSERT(note_handler);
     pressed_notes_.reserve(MIDI_SIZE);
     sustained_notes_.reserve(MIDI_SIZE);
+    as_played_.reserve(MIDI_SIZE);
+    ascending_.reserve(MIDI_SIZE);
+    decending_.reserve(MIDI_SIZE);
+    std::fill_n(active_velocities_, MIDI_SIZE, -1.0);
   }
 
   void Arpeggiator::process() {
@@ -114,7 +118,7 @@ namespace mopo {
     }
     mopo_float base_note = pattern->at(note_index_);
     mopo_float note = base_note + mopo::NOTES_PER_OCTAVE * current_octave_;
-    mopo_float velocity = active_notes_[base_note];
+    mopo_float velocity = activeVelocity(base_note);
     return std::pair<mopo_float, mopo_float>(note, velocity);
   }
 
@@ -151,7 +155,7 @@ namespace mopo {
   }
 
   void Arpeggiator::allNotesOff(int sample) {
-    active_notes_.clear();
+    std::fill_n(active_velocities_, MIDI_SIZE, -1.0);
     pressed_notes_.clear();
     sustained_notes_.clear();
     ascending_.clear();
@@ -161,14 +165,14 @@ namespace mopo {
   }
 
   void Arpeggiator::noteOn(mopo_float note, mopo_float velocity, int sample, int channel) {
-    if (active_notes_.count(note))
+    if (activeVelocity(note) >= 0.0)
       return;
     if (pressed_notes_.size() == 0) {
       note_index_ = -1;
       current_octave_ = 0;
       phase_ = 1.0;
     }
-    active_notes_[note] = velocity;
+    activeVelocity(note) = velocity;
     pressed_notes_.push_back(note);
     addNoteToPatterns(note);
   }
@@ -180,7 +184,7 @@ namespace mopo {
     if (sustain_)
       sustained_notes_.push_back(note);
     else {
-      active_notes_.erase(note);
+      activeVelocity(note) = -1.0;
       removeNoteFromPatterns(note);
     }
 

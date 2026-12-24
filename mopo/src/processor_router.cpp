@@ -333,6 +333,17 @@ namespace mopo {
     local_changes_ = *global_changes_;
   }
 
+  void ProcessorRouter::updateRouting() {
+    updateAllProcessors();
+    for (Processor* processor : local_order_)
+      processor->updateRouting();
+  }
+
+  void ProcessorRouter::allocateMemory() {
+    for (Processor* processor : local_order_)
+      processor->allocateMemory();
+  }
+
   const Processor* ProcessorRouter::getContext(const Processor* processor)
       const {
     const Processor* context = processor;

@@ -26,10 +26,10 @@ class ValueBridge : public AudioProcessorParameter {
     class Listener {
       public:
         virtual ~Listener() { }
-        virtual void parameterChanged(std::string name, mopo::mopo_float value) = 0;
+        virtual void parameterChanged(const std::string& name, mopo::mopo_float value) = 0;
     };
 
-    ValueBridge(std::string name, mopo::Value* value) :
+    ValueBridge(const std::string& name, mopo::SharedValue* value) :
         AudioProcessorParameter(), name_(name), value_(value), listener_(nullptr),
         source_changed_(false) {
       details_ = mopo::Parameters::getDetails(name);
@@ -37,16 +37,21 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     float getValue() const override {
-      return convertToPluginValue(value_->value());
+      return convertToPluginValue(value_->get());
     }
 
     void setValue(float value) override {
+#if HEADLESS
+      // Any thread: the audio thread has no editor to tell.
+      value_->set(convertToSynthValue(value));
+#else
       if (listener_ && !source_changed_) {
         source_changed_ = true;
         mopo::mopo_float synth_value = convertToSynthValue(value);
-        listener_->parameterChanged(name_.toStdString(), synth_value);
+        listener_->parameterChanged(name_, synth_value);
         source_changed_ = false;
       }
+#endif
     }
 
     void setListener(Listener* listener) {
@@ -58,7 +63,7 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     String getName(int maximumStringLength) const override {
-      return name_.substring(0, maximumStringLength);
+      return String(name_).substring(0, maximumStringLength);
     }
 
     String getLabel() const override {
@@ -66,7 +71,7 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     String getText(float value, int maximumStringLength) const override {
-      return String(getSkewedValue()).substring(0, maximumStringLength);
+      return String(getSkewedValue(convertToSynthValue(value))).substring(0, maximumStringLength);
     }
 
     float getValueForText(const String &text) const override {
@@ -94,29 +99,33 @@ class ValueBridge : public AudioProcessorParameter {
     }
 
     void setValueNotifyHost(float new_value) {
+#if HEADLESS
+      setValueNotifyingHost(new_value);
+#else
       if (!source_changed_) {
         source_changed_ = true;
         setValueNotifyingHost(new_value);
         source_changed_ = false;
       }
+#endif
     }
 
   private:
-    float getSkewedValue() const {
+    float getSkewedValue(float value) const {
       switch (details_.display_skew) {
         case mopo::ValueDetails::kQuadratic:
-          return powf(value_->value(), 2.0f);
+          return powf(value, 2.0f);
         case mopo::ValueDetails::kExponential:
-          return powf(2.0f, value_->value());
+          return powf(2.0f, value);
         default:
-          return value_->value();
+          return value;
       }
     }
 
-    String name_;
+    std::string name_;
     mopo::ValueDetails details_;
     mopo::mopo_float span_;
-    mopo::Value* value_;
+    mopo::SharedValue* value_;
     Listener* listener_;
     bool source_changed_;
 

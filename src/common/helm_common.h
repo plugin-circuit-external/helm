@@ -22,6 +22,7 @@
 #include "value.h"
 #include "operators.h"
 
+#include <atomic>
 #include <map>
 #include <string>
 
@@ -186,8 +187,6 @@ namespace mopo {
   const std::string PATCH_EXTENSION = "helm";
 
   typedef std::map<std::string, Value*> control_map;
-  typedef std::pair<Value*, mopo_float> control_change;
-  typedef std::pair<ModulationConnection*, mopo_float> modulation_change;
   typedef std::map<std::string, Processor*> input_map;
   typedef std::map<std::string, Output*> output_map;
 
@@ -206,11 +205,39 @@ namespace mopo {
     cr::Value(16.0),
   };
 
+  // A value that any thread sets and the audio thread hands to the engine at the start of a block. Without an audio thread
+  // (the editor's side) it arrives at once.
+  class SharedValue {
+    public:
+      explicit SharedValue(Value* value) : value_(value), target_(value->value()), changed_(false) { }
+
+      void set(mopo_float value) {
+        target_ = value;
+#if HEADLESS
+        changed_ = true;
+#else
+        value_->set(value);
+#endif
+      }
+
+      mopo_float get() const { return target_; }
+
+      void apply() {
+        if (changed_.load(std::memory_order_relaxed) && changed_.exchange(false))
+          value_->set(target_);
+      }
+
+    private:
+      Value* value_;
+      std::atomic<mopo_float> target_;
+      std::atomic<bool> changed_;
+  };
+
   struct ModulationConnection {
     ModulationConnection() : ModulationConnection("", "") { }
 
     ModulationConnection(std::string from, std::string to) :
-        source(from), destination(to) {
+        source(from), destination(to), shared_amount(&amount) {
     }
 
     ~ModulationConnection() {
@@ -228,6 +255,7 @@ namespace mopo {
     std::string destination;
     cr::Value amount;
     cr::Multiply modulation_scale;
+    SharedValue shared_amount;
   };
 
   class ModulationConnectionBank {

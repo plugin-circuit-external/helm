@@ -78,12 +78,21 @@ void HelmEditor::parentHierarchyChanged() {
 
 void HelmEditor::updateFullGui() {
   SynthGuiInterface::updateFullGui();
-  helm_.updateHostDisplay();
+  helm_.updateHostDisplay(AudioProcessorListener::ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void HelmEditor::userFilesChanged() {
+  LoadSave::loadConfig(helm_.getMidiManager());
+  gui_->animate(LoadSave::shouldAnimateWidgets());
+  gui_->rescanPatches();
+  float window_size = LoadSave::loadWindowSize();
+  if (window_size != 1.0f)
+    setGuiSize(window_size * mopo::DEFAULT_WINDOW_WIDTH, window_size * mopo::DEFAULT_WINDOW_HEIGHT);
 }
 
 void HelmEditor::checkAnimate() {
   Component* top_level = getTopLevelComponent();
-  bool should_animate = top_level->hasKeyboardFocus(true) && top_level->isShowing();
+  bool should_animate = top_level->isShowing(); // also without the focus, which a page gets when it is clicked
   if (was_animating_ != should_animate) {
     gui_->animate(should_animate && LoadSave::shouldAnimateWidgets());
     was_animating_ = should_animate;

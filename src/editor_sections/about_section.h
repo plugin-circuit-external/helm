@@ -31,7 +31,6 @@ class AboutSection : public Overlay, public Button::Listener {
     Rectangle<int> getInfoRect();
 
     void mouseUp(const MouseEvent& e) override;
-    void setVisible(bool should_be_visible) override;
     void buttonClicked(Button* clicked_button) override;
 
   private:
@@ -39,8 +38,6 @@ class AboutSection : public Overlay, public Button::Listener {
 
     ScopedPointer<HyperlinkButton> developer_link_;
     ScopedPointer<HyperlinkButton> free_software_link_;
-    ScopedPointer<AudioDeviceSelectorComponent> device_selector_;
-    ScopedPointer<Button> check_for_updates_;
     ScopedPointer<Button> animate_;
 
     ScopedPointer<Button> size_button_small_;

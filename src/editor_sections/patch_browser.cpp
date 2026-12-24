@@ -354,13 +354,12 @@ void PatchBrowser::buttonClicked(Button* clicked_button) {
   else if (clicked_button == hide_button_ || clicked_button == done_button_)
     setVisible(false);
   else if (clicked_button == import_bank_button_) {
-    LoadSave::importBank();
-    scanAll();
+    LoadSave::importBank(this, [this]() { scanAll(); });
   }
   else if (clicked_button == export_bank_button_) {
     Array<File> banks = getFoldersToScan(banks_view_, banks_model_);
     if (banks.size())
-      LoadSave::exportBank(banks[0].getFileName());
+      LoadSave::exportBank(this, banks[0].getFileName());
   }
 }
 

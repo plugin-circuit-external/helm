@@ -23,9 +23,8 @@
 #include "processor.h"
 #include "value.h"
 
-#include <list>
-#include <map>
-#include <set>
+#include "utils.h"
+
 #include <vector>
 
 namespace mopo {
@@ -88,7 +87,11 @@ namespace mopo {
       std::vector<mopo_float> ascending_;
       std::vector<mopo_float> decending_;
 
-      std::map<mopo_float, mopo_float> active_notes_;
+      mopo_float& activeVelocity(mopo_float note) {
+        return active_velocities_[static_cast<int>(utils::iclamp(note, 0, MIDI_SIZE - 1))];
+      }
+
+      mopo_float active_velocities_[MIDI_SIZE]; // negative for notes that aren't active
       CircularQueue<mopo_float> pressed_notes_;
       CircularQueue<mopo_float> sustained_notes_;
   };

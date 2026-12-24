@@ -1,0 +1,37 @@
+title = "Helm"
+description = "Polyphonic synthesizer with modulation by dragging"
+authors = ["Matt Tytel"]
+license = "GPL-3.0-or-later"
+homepage = "https://tytel.org/helm"
+
+[upstream]
+repository = "https://github.com/mtytel/helm"
+commit = "abdedd527e6e1cf86636f0f1e8a3e75b06ed166a"
+changes = "Built for WebAssembly, with the editor as a separate web module, without the payment page and the update check."
+
+[[component]]
+name = "Helm factory patches"
+kind = "presets"
+license = "CC-BY-4.0 AND GPL-3.0-or-later"
+url = "https://github.com/mtytel/helm"
+copyright = ["Patches (c) by Matt Tytel, Cris Owl Alvarez, Mikolis, Ones & Zeros and SF"]
+paths = ["patches"]
+notice = ["patches/Factory Presets/LICENSE"]
+
+[[component]]
+name = "Roboto"
+kind = "font"
+license = "Apache-2.0"
+url = "https://github.com/googlefonts/roboto-2"
+copyright = ["Font data copyright Google 2014"]
+paths = ["fonts/Roboto-Light.ttf", "fonts/Roboto-Regular.ttf"]
+notice = ["fonts/LICENSE"]
+
+[[component]]
+name = "Droid Sans Mono"
+kind = "font"
+license = "Apache-2.0"
+url = "https://www.apache.org/licenses/LICENSE-2.0"
+copyright = ["Digitized data copyright 2007, Google Corporation."]
+paths = ["fonts/DroidSansMono.ttf"]
+notice = ["fonts/LICENSE"]

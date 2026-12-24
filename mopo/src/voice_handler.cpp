@@ -144,7 +144,7 @@ namespace mopo {
     }
 
     int polyphony = static_cast<int>(input(kPolyphony)->at(0));
-    setPolyphony(utils::iclamp(polyphony, 1, polyphony));
+    setPolyphony(utils::iclamp(polyphony, 1, all_voices_.size()));
     clearAccumulatedOutputs();
 
     auto iter = active_voices_.begin();
@@ -184,6 +184,21 @@ namespace mopo {
     global_router_.setBufferSize(buffer_size);
     for (int i = 0; i < all_voices_.size(); ++i)
       all_voices_[i]->processor()->setBufferSize(buffer_size);
+  }
+
+  void VoiceHandler::updateRouting() {
+    ProcessorRouter::updateRouting();
+    voice_router_.updateRouting();
+    global_router_.updateRouting();
+    for (Voice* voice : all_voices_)
+      voice->processor()->updateRouting();
+  }
+
+  void VoiceHandler::allocateMemory() {
+    ProcessorRouter::allocateMemory();
+    global_router_.allocateMemory();
+    for (Voice* voice : all_voices_)
+      voice->processor()->allocateMemory();
   }
 
   int VoiceHandler::getNumActiveVoices() {

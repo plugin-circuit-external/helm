@@ -56,7 +56,8 @@ namespace mopo {
         unsigned int samples = std::min(buffer_size, i + max_samples);
         for (; i < samples; ++i) {
           phase_ += phase_inc;
-          current_phase = phase_ * first_adjust;
+          // Can pass 2^32 by a sample and has to wrap, which only Intel does without the detour.
+          current_phase = static_cast<long long>(phase_ * first_adjust);
           mopo_float wave_read = FixedPointWave::interpretWave(wave_buffer, current_phase);
           dest[i] = amplitude[i] * wave_read;
         }
@@ -66,7 +67,7 @@ namespace mopo {
       unsigned int samples = std::min(buffer_size, i + max_samples);
       for (; i < samples; ++i) {
         phase_ += phase_inc;
-        current_phase = (phase_ - shuffle_index) * second_adjust;
+        current_phase = static_cast<long long>((phase_ - shuffle_index) * second_adjust);
         mopo_float wave_read = FixedPointWave::interpretWave(wave_buffer, current_phase);
         dest[i] = amplitude[i] * wave_read;
       }

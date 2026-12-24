@@ -64,6 +64,7 @@ class PatchBrowser : public Overlay,
     void loadNextPatch();
     void loadPrevPatch();
     void externalPatchLoaded(File file);
+    void rescan() { scanAll(); }
 
     void setListener(PatchSelectedListener* listener) { listener_ = listener; }
     void setSaveSection(SaveSection* save_section);

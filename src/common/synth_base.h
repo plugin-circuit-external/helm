@@ -18,7 +18,10 @@
 #define SYNTH_BASE_H
 
 #include "JuceHeader.h"
-#include "concurrentqueue.h"
+
+#include <atomic>
+#include <functional>
+#include <memory>
 
 #include "helm_common.h"
 #include "helm_engine.h"
@@ -35,7 +38,6 @@ class SynthBase : public MidiManager::Listener {
 
     void valueChanged(const std::string& name, mopo::mopo_float value);
     void valueChangedThroughMidi(const std::string& name, mopo::mopo_float value) override;
-    void patchChangedThroughMidi(File patch) override;
     void valueChangedExternal(const std::string& name, mopo::mopo_float value);
     void valueChangedInternal(const std::string& name, mopo::mopo_float value);
     void changeModulationAmount(const std::string& source, const std::string& destination,
@@ -43,6 +45,21 @@ class SynthBase : public MidiManager::Listener {
     void setModulationAmount(mopo::ModulationConnection* connection, mopo::mopo_float amount);
     void disconnectModulation(mopo::ModulationConnection* connection);
     void clearModulations();
+    bool canModulate(const std::string& source, const std::string& destination);
+
+    // Main thread. What a control has been set to, which the engine may not have seen yet.
+    mopo::mopo_float getSharedValue(const std::string& name) { return shared_values_.at(name)->get(); }
+
+    // Main thread, whenever it runs: what the audio thread leaves to it. Returns whether the state has changed.
+    bool runMainThread();
+    bool needsMainThread();
+
+    // Whether a patch was loaded since the last call.
+    bool takeLoaded() { return std::exchange(loaded_, false); }
+
+    // What the editor does beside changing controls and loading patches: it has no sounding engine of its own.
+    std::function<void(const std::string& source, const std::string& destination, mopo::mopo_float amount)> on_modulation;
+    std::function<void(const std::string& command, const std::string& argument)> on_command;
     int getNumModulations(const std::string& destination);
     std::set<mopo::ModulationConnection*> getModulationConnections() { return mod_connections_; }
     std::vector<mopo::ModulationConnection*> getSourceConnections(const std::string& source);
@@ -53,7 +70,7 @@ class SynthBase : public MidiManager::Listener {
 
     void loadInitPatch();
     bool loadFromFile(File patch);
-    bool exportToFile();
+    void exportToFile(Component* owner, std::function<void()> done);
     bool saveToFile(File patch);
     bool saveToActiveFile();
     File getActiveFile() { return active_file_; }
@@ -61,6 +78,8 @@ class SynthBase : public MidiManager::Listener {
     virtual void beginChangeGesture(const std::string& name) { }
     virtual void endChangeGesture(const std::string& name) { }
     virtual void setValueNotifyHost(const std::string& name, mopo::mopo_float value) { }
+
+    virtual const CriticalSection& getCriticalSection() = 0;
 
     void armMidiLearn(const std::string& name);
     void cancelMidiLearn();
@@ -76,40 +95,20 @@ class SynthBase : public MidiManager::Listener {
 
     mopo::control_map& getControls() { return controls_; }
     mopo::HelmEngine* getEngine() { return &engine_; }
-    MidiKeyboardState* getKeyboardState() { return keyboard_state_; }
+    MidiKeyboardState* getKeyboardState() { return keyboard_state_.get(); }
+    MidiManager* getMidiManager() { return midi_manager_.get(); }
     const float* getOutputMemory() { return output_memory_; }
     mopo::ModulationConnectionBank& getModulationBank() { return modulation_bank_; }
 
-    struct ValueChangedCallback : public CallbackMessage {
-      ValueChangedCallback(SynthBase* listener, std::string name, mopo::mopo_float val) :
-          listener(listener), control_name(name), value(val) { }
-
-      void messageCallback() override;
-
-      SynthBase* listener;
-      std::string control_name;
-      mopo::mopo_float value;
-    };
-
   protected:
-    virtual const CriticalSection& getCriticalSection() = 0;
     virtual SynthGuiInterface* getGuiInterface() = 0;
     var saveToVar(String author);
     void loadFromVar(var state);
     mopo::ModulationConnection* getConnection(const std::string& source,
                                               const std::string& destination);
 
-    inline bool getNextControlChange(mopo::control_change& change) {
-      return value_change_queue_.try_dequeue(change);
-    }
-
-    inline bool getNextModulationChange(mopo::modulation_change& change) {
-      return modulation_change_queue_.try_dequeue(change);
-    }
-
     void processAudio(AudioSampleBuffer* buffer, int channels, int samples, int offset);
     void processMidi(MidiBuffer& buffer, int start_sample = 0, int end_sample = 0);
-    void processKeyboardEvents(MidiBuffer& buffer, int num_samples);
     void processControlChanges();
     void processModulationChanges();
     void updateMemoryOutput(int samples, const mopo::mopo_float* left,
@@ -117,8 +116,8 @@ class SynthBase : public MidiManager::Listener {
 
     mopo::ModulationConnectionBank modulation_bank_;
     mopo::HelmEngine engine_;
-    ScopedPointer<MidiManager> midi_manager_;
-    ScopedPointer<MidiKeyboardState> keyboard_state_;
+    std::unique_ptr<MidiManager> midi_manager_;
+    std::unique_ptr<MidiKeyboardState> keyboard_state_;
 
     File active_file_;
     float output_memory_[2 * mopo::MEMORY_RESOLUTION];
@@ -132,8 +131,18 @@ class SynthBase : public MidiManager::Listener {
     std::map<std::string, String> save_info_;
     mopo::control_map controls_;
     std::set<mopo::ModulationConnection*> mod_connections_;
-    moodycamel::ConcurrentQueue<mopo::control_change> value_change_queue_;
-    moodycamel::ConcurrentQueue<mopo::modulation_change> modulation_change_queue_;
+    std::map<std::string, std::unique_ptr<mopo::SharedValue>> shared_values_;
+    void allocateStutter();
+    bool stutter_allocated_ = false;
+    bool loaded_ = false;
+    int num_routing_batches_ = 0; // main thread
+
+    // While one lives, changed routing is cloned for the voices only once, at the end.
+    struct RoutingBatch {
+      explicit RoutingBatch(SynthBase& synth);
+      ~RoutingBatch();
+      SynthBase& synth;
+    };
 };
 
 #endif // SYNTH_BASE_H

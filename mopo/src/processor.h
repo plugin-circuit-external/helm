@@ -152,6 +152,11 @@ namespace mopo {
 
       virtual bool isPolyphonic() const;
 
+      // Not on the audio thread. updateRouting() clones what was added to the graph, so that process() doesn't have to:
+      // only while process() can't run. allocateMemory() gets what a processor only needs once it is used.
+      virtual void updateRouting() { }
+      virtual void allocateMemory() { }
+
       // Attaches an output to an input in this processor.
       void plug(const Output* source);
       void plug(const Output* source, unsigned int input_index);

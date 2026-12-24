@@ -28,7 +28,7 @@
 MidiManager::MidiManager(SynthBase* synth, MidiKeyboardState* keyboard_state,
                          std::map<std::string, String>* gui_state, Listener* listener) :
     synth_(synth), keyboard_state_(keyboard_state), gui_state_(gui_state),
-    listener_(listener), armed_value_(nullptr) {
+    listener_(listener), current_bank_(-1), current_folder_(-1), current_patch_(-1), armed_value_(nullptr) {
   engine_ = synth_->getEngine();
 }
 
@@ -39,6 +39,7 @@ void MidiManager::armMidiLearn(std::string name) {
   current_bank_ = -1;
   current_folder_ = -1;
   current_patch_ = -1;
+  learned_controller_ = -1;
   armed_value_ = &mopo::Parameters::getDetails(name);
 }
 
@@ -47,25 +48,19 @@ void MidiManager::cancelMidiLearn() {
 }
 
 void MidiManager::clearMidiLearn(const std::string& name) {
-  for (auto& controls : midi_learn_map_) {
-    if (controls.second.count(name)) {
-      midi_learn_map_[controls.first].erase(name);
-      LoadSave::saveMidiMapConfig(this);
-    }
-  }
+  midi_map map = midi_learn_map_;
+  for (auto& controls : map)
+    controls.second.erase(name);
+  setMidiLearnMap(map);
 }
 
 void MidiManager::midiInput(int midi_id, mopo::mopo_float value) {
-  if (armed_value_) {
-    midi_learn_map_[midi_id][armed_value_->name] = armed_value_;
-    armed_value_ = nullptr;
+  if (armed_value_)
+    learned_controller_ = midi_id;
 
-    // TODO: Probably shouldn't write this config on the audio thread.
-    LoadSave::saveMidiMapConfig(this);
-  }
-
-  if (midi_learn_map_.count(midi_id)) {
-    for (auto& control : midi_learn_map_[midi_id]) {
+  auto controls = midi_learn_map_.find(midi_id);
+  if (controls != midi_learn_map_.end()) {
+    for (auto& control : controls->second) {
       const mopo::ValueDetails* details = control.second;
       mopo::mopo_float percent = value / (mopo::MIDI_SIZE - 1);
       if (details->steps) {
@@ -79,6 +74,31 @@ void MidiManager::midiInput(int midi_id, mopo::mopo_float value) {
   }
 }
 
+void MidiManager::setMidiLearnMap(const midi_map& midi_learn_map) {
+  midi_map map = midi_learn_map; // allocated and freed outside of the lock
+  {
+    ScopedLock lock(synth_->getCriticalSection());
+    midi_learn_map_.swap(map);
+  }
+  map_changed_ = true;
+}
+
+bool MidiManager::runMainThread() {
+  int controller = learned_controller_.exchange(-1);
+  const mopo::ValueDetails* details = armed_value_;
+  if (controller >= 0 && details) {
+    armed_value_ = nullptr;
+    midi_map map = midi_learn_map_;
+    map[controller][details->name] = details;
+    setMidiLearnMap(map);
+  }
+
+  int patch = selected_patch_.exchange(-1);
+  if (patch >= 0 && listener_)
+    listener_->patchSelectedThroughMidi((patch >> 15) - 1, ((patch >> 7) & 0xff) - 1, patch & 0x7f);
+  return patch >= 0;
+}
+
 bool MidiManager::isMidiMapped(const std::string& name) const {
   for (auto& controls : midi_learn_map_) {
     if (controls.second.count(name))
@@ -87,21 +107,10 @@ bool MidiManager::isMidiMapped(const std::string& name) const {
   return false;
 }
 
-void MidiManager::setSampleRate(double sample_rate) {
-  midi_collector_.reset(sample_rate);
-}
-
-void MidiManager::removeNextBlockOfMessages(MidiBuffer& buffer, int num_samples) {
-  midi_collector_.removeNextBlockOfMessages(buffer, num_samples);
-}
-
 void MidiManager::processMidiMessage(const MidiMessage& midi_message, int sample_position) {
   if (midi_message.isProgramChange()) {
     current_patch_ = midi_message.getProgramChangeNumber();
-    File patch = LoadSave::loadPatch(current_bank_, current_folder_, current_patch_,
-                                     synth_, *gui_state_);
-    PatchLoadedCallback* callback = new PatchLoadedCallback(listener_, patch);
-    callback->post();
+    selected_patch_ = ((current_bank_ + 1) << 15) | ((current_folder_ + 1) << 7) | current_patch_;
     return;
   }
 
@@ -146,13 +155,3 @@ void MidiManager::processMidiMessage(const MidiMessage& midi_message, int sample
     midiInput(midi_message.getControllerNumber(), midi_message.getControllerValue());
   }
 }
-
-void MidiManager::handleIncomingMidiMessage(MidiInput *source,
-                                            const MidiMessage &midi_message) {
-  midi_collector_.addMessageToQueue(midi_message);
-}
-
-void MidiManager::replaceKeyboardMessages(MidiBuffer& buffer, int num_samples) {
-  keyboard_state_->processNextMidiBuffer(buffer, 0, num_samples, true);
-}
-

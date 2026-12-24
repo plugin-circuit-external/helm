@@ -46,14 +46,8 @@ class HelmPlugin : public SynthBase, public AudioProcessor, public ValueBridge::
 
     const String getName() const override;
 
-    const String getInputChannelName(int channel_index) const override;
-    const String getOutputChannelName(int channel_index) const override;
-    bool isInputChannelStereoPair(int index) const override;
-    bool isOutputChannelStereoPair(int index) const override;
-
     bool acceptsMidi() const override;
     bool producesMidi() const override;
-    bool silenceInProducesSilenceOut() const override;
     double getTailLengthSeconds() const override;
 
     int getNumPrograms() override;
@@ -66,17 +60,17 @@ class HelmPlugin : public SynthBase, public AudioProcessor, public ValueBridge::
     void setStateInformation(const void* data, int size_in_bytes) override;
 
     // ValueBridge::Listener
-    void parameterChanged(std::string name, mopo::mopo_float value) override;
+    void parameterChanged(const std::string& name, mopo::mopo_float value) override;
 
-    void loadPatches();
+    // MidiManager::Listener
+    void patchSelectedThroughMidi(int bank, int folder, int patch) override;
+
+    // The text of a patch, counted like the folders of the browser. Set by whoever knows where the patches are.
+    std::function<String(int bank, int folder, int patch)> find_patch;
+    bool loadPatchText(const String& text);
 
   private:
-    uint32 set_state_time_;
-
-    int current_program_;
-    Array<File> all_patches_;
-    AudioPlayHead::CurrentPositionInfo position_info_;
-
+    mopo::SharedValue* beats_per_second_;
     std::map<std::string, ValueBridge*> bridge_lookup_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(HelmPlugin)

@@ -46,8 +46,7 @@ public:
 class LoadSave {
   public:
     static var stateToVar(SynthBase* synth,
-                          std::map<std::string, String>& save_info,
-                          const CriticalSection& critical_section);
+                          std::map<std::string, String>& save_info);
 
     static void loadControls(SynthBase* synth,
                              const NamedValueSet& properties);
@@ -67,6 +66,7 @@ class LoadSave {
     static String getAuthor(var state);
     static String getLicense(var state);
 
+    static File getDataDirectory();
     static File getConfigFile();
     static var getConfigVar();
     static bool isInstalled();
@@ -95,17 +95,13 @@ class LoadSave {
     static File getBankDirectory();
     static File getUserBankDirectory();
     static File getDidPayInitiallyFile();
-    static void exportBank(String bank_name);
-    static void importBank();
+    static void exportBank(Component* owner, String bank_name);
+    static void importBank(Component* owner, std::function<void()> done);
     static int compareVersionStrings(String a, String b);
 
     static int getNumPatches();
     static File getPatchFile(int bank_index, int folder_index, int patch_index);
     static Array<File> getAllPatches();
-    static File loadPatch(int bank_index, int folder_index, int patch_index,
-                          SynthBase* synth, std::map<std::string, String>& gui_state);
-    static void loadPatchFile(File file, SynthBase* synth,
-                              std::map<std::string, String>& gui_state);
 };
 
 #endif  // LOAD_SAVE_H

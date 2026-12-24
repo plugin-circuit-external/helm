@@ -50,16 +50,24 @@ namespace mopo {
     this->resampling_ = other.resampling_;
   }
 
+  void Stutter::allocateMemory() {
+    if (memory_ == nullptr)
+      memory_ = new Memory(size_);
+  }
+
   void Stutter::process() {
     MOPO_ASSERT(inputMatchesBufferSize(kAudio));
 
-    // A hack to save memory until stutter is used.
-    if (memory_ == nullptr)
-      memory_ = new Memory(size_);
-
-    mopo_float max_memory_write = memory_->getSize();
     const mopo_float* audio = input(kAudio)->source->buffer;
     mopo_float* dest = output()->buffer;
+
+    // To save memory there is none until stutter is used, see allocateMemory().
+    Memory* memory = memory_;
+    if (memory == nullptr) {
+      utils::copyBuffer(dest, audio, buffer_size_);
+      return;
+    }
+    mopo_float max_memory_write = memory->getSize();
 
     mopo_float sample_period = sample_rate_ / input(kResampleFrequency)->at(0);
     mopo_float end_stutter_period = sample_rate_ / input(kStutterFrequency)->at(0);
@@ -102,7 +110,7 @@ namespace mopo {
       if (memory_offset_ < max_memory_write) {
         int mem_samples = std::min<int>(max_memory_write - memory_offset_, num_samples);
         MOPO_ASSERT(buffer_size_ - i >= mem_samples);
-        memory_->pushBlock(audio + i, std::max<int>(0, mem_samples));
+        memory->pushBlock(audio + i, std::max<int>(0, mem_samples));
         memory_offset_ += mem_samples;
       }
 
@@ -127,7 +135,7 @@ namespace mopo {
         mopo_float* playback_dest = dest + i;
         for (int s = 0; s < num_samples; ++s) {
           amplitude += amplitude_diff;
-          playback_dest[s] = amplitude * memory_->get(memory_offset_ - offset_ - s);
+          playback_dest[s] = amplitude * memory->get(memory_offset_ - offset_ - s);
         }
       }
 

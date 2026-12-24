@@ -313,6 +313,11 @@ namespace mopo {
     return mod_connections_.count(connection);
   }
 
+  void HelmEngine::applyModulationAmounts() {
+    for (ModulationConnection* connection : mod_connections_)
+      connection->shared_amount.apply();
+  }
+
   CircularQueue<mopo_float>& HelmEngine::getPressedNotes() {
     if (arp_on_->value())
       return arpeggiator_->getPressedNotes();

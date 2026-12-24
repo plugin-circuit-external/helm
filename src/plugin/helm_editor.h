@@ -38,6 +38,9 @@ class HelmEditor : public AudioProcessorEditor, public SynthGuiInterface {
     // SynthGuiInterface
     void updateFullGui() override;
 
+    // The user's settings and patches have arrived.
+    void userFilesChanged();
+
   private:
     void checkAnimate();
 

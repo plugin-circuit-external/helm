@@ -20,6 +20,8 @@
 
 #include "memory.h"
 #include "processor.h"
+
+#include <atomic>
 #include "utils.h"
 
 namespace mopo {
@@ -43,6 +45,7 @@ namespace mopo {
 
       virtual Processor* clone() const override { return new Stutter(*this); }
       virtual void process() override;
+      virtual void allocateMemory() override;
 
     protected:
       void startResampling(mopo_float sample_period) {
@@ -52,7 +55,7 @@ namespace mopo {
         memory_offset_ = 0.0;
       }
 
-      Memory* memory_;
+      std::atomic<Memory*> memory_;
       int size_;
       mopo_float offset_;
       mopo_float memory_offset_;

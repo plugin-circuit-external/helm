@@ -94,7 +94,8 @@ namespace mopo {
 
   HelmVoiceHandler::HelmVoiceHandler(Output* beats_per_second) :
       ProcessorRouter(VoiceHandler::kNumInputs, 0), VoiceHandler(MAX_POLYPHONY),
-      beats_per_second_(beats_per_second) {
+      beats_per_second_(beats_per_second), amplitude_envelope_(nullptr),
+      extra_envelope_(nullptr), filter_envelope_(nullptr), poly_lfo_(nullptr) {
     output_ = new Multiply();
     registerOutput(output_->output());
   }

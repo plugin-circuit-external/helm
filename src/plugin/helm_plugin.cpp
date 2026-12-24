@@ -16,22 +16,20 @@
 
 #include "helm_plugin.h"
 #include "helm_common.h"
+#if !HEADLESS
 #include "helm_editor.h"
+#endif
 #include "load_save.h"
 
 #define PITCH_WHEEL_RESOLUTION 0x3fff
 #define MAX_BUFFER_PROCESS 256
-#define SET_PROGRAM_WAIT_MILLISECONDS 500
 
-HelmPlugin::HelmPlugin() {
-  set_state_time_ = 0;
+HelmPlugin::HelmPlugin() :
+    AudioProcessor(BusesProperties().withOutput("Output", AudioChannelSet::stereo(), true)) {
+  beats_per_second_ = shared_values_.at("beats_per_minute").get();
 
-  current_program_ = 0;
-
-  loadPatches();
-
-  for (auto control : controls_) {
-    ValueBridge* bridge = new ValueBridge(control.first, control.second);
+  for (auto& control : shared_values_) {
+    ValueBridge* bridge = new ValueBridge(control.first, control.second.get());
     bridge->setListener(this);
     bridge_lookup_[control.first] = bridge;
     addParameter(bridge);
@@ -44,9 +42,11 @@ HelmPlugin::~HelmPlugin() {
 }
 
 SynthGuiInterface* HelmPlugin::getGuiInterface() {
+#if !HEADLESS
   AudioProcessorEditor* editor = getActiveEditor();
   if (editor)
     return dynamic_cast<SynthGuiInterface*>(editor);
+#endif
   return nullptr;
 }
 
@@ -59,8 +59,8 @@ void HelmPlugin::endChangeGesture(const std::string& name) {
 }
 
 void HelmPlugin::setValueNotifyHost(const std::string& name, mopo::mopo_float value) {
-  mopo::mopo_float plugin_value =  bridge_lookup_[name]->convertToPluginValue(value);
-  bridge_lookup_[name]->setValueNotifyHost(plugin_value);
+  ValueBridge* bridge = bridge_lookup_.at(name);
+  bridge->setValueNotifyHost(bridge->convertToPluginValue(value));
 }
 
 const CriticalSection& HelmPlugin::getCriticalSection() {
@@ -69,22 +69,6 @@ const CriticalSection& HelmPlugin::getCriticalSection() {
 
 const String HelmPlugin::getName() const {
   return JucePlugin_Name;
-}
-
-const String HelmPlugin::getInputChannelName(int channel_index) const {
-  return String(channel_index + 1);
-}
-
-const String HelmPlugin::getOutputChannelName(int channel_index) const {
-  return String(channel_index + 1);
-}
-
-bool HelmPlugin::isInputChannelStereoPair(int index) const {
-  return true;
-}
-
-bool HelmPlugin::isOutputChannelStereoPair(int index) const {
-  return true;
 }
 
 bool HelmPlugin::acceptsMidi() const {
@@ -103,56 +87,30 @@ bool HelmPlugin::producesMidi() const {
 #endif
 }
 
-bool HelmPlugin::silenceInProducesSilenceOut() const {
-  return false;
-}
-
 double HelmPlugin::getTailLengthSeconds() const {
   return 0.0;
 }
 
 int HelmPlugin::getNumPrograms() {
-  return std::max(1, all_patches_.size());
+  return 1;
 }
 
 int HelmPlugin::getCurrentProgram() {
-  return current_program_;
+  return 0;
 }
 
-void HelmPlugin::setCurrentProgram(int index) {
-  // Hack for some DAWs that set program on load for VSTs.
-  if (Time::getMillisecondCounter() - set_state_time_ < SET_PROGRAM_WAIT_MILLISECONDS)
-    return;
-
-  if (all_patches_.size() > index) {
-    current_program_ = index;
-    LoadSave::loadPatchFile(all_patches_[current_program_], this, save_info_);
-    SynthGuiInterface* editor = getGuiInterface();
-    if (editor)
-      editor->updateFullGui();
-  }
-}
+void HelmPlugin::setCurrentProgram(int index) { }
 
 const String HelmPlugin::getProgramName(int index) {
-  if (all_patches_.size() <= index)
-    return "";
-
-  return all_patches_[index].getFileNameWithoutExtension();
+  return "";
 }
 
-void HelmPlugin::changeProgramName(int index, const String& new_name) {
-  if (all_patches_.size() <= index) {
-    File patch = all_patches_[index];
-    File parent = patch.getParentDirectory();
-    File new_patch_location = parent.getChildFile(new_name + "." + mopo::PATCH_EXTENSION);
-    patch.moveFileTo(new_patch_location);
-  }
-}
+void HelmPlugin::changeProgramName(int index, const String& new_name) { }
 
 void HelmPlugin::prepareToPlay(double sample_rate, int buffer_size) {
   engine_.setSampleRate(sample_rate);
   engine_.setBufferSize(std::min<int>(buffer_size, MAX_BUFFER_PROCESS));
-  midi_manager_->setSampleRate(sample_rate);
+  engine_.updateRouting();
 }
 
 void HelmPlugin::releaseResources() {
@@ -163,18 +121,20 @@ void HelmPlugin::releaseResources() {
 void HelmPlugin::processBlock(AudioSampleBuffer& buffer, MidiBuffer& midi_messages) {
   int total_samples = buffer.getNumSamples();
   int num_channels = getTotalNumOutputChannels();
-  getPlayHead()->getCurrentPosition(position_info_);
-  if (position_info_.bpm)
-    engine_.setBpm(position_info_.bpm);
+  AudioPlayHead* play_head = getPlayHead();
+  const auto position = play_head ? play_head->getPosition() : Optional<AudioPlayHead::PositionInfo>();
+  if (position.hasValue()) {
+    if (position->getBpm().orFallback(0.0) > 0.0)
+      beats_per_second_->set(*position->getBpm() / 60.0);
 
-  if (position_info_.isPlaying || position_info_.isLooping || position_info_.isRecording)
-    engine_.correctToTime(position_info_.timeInSamples);
+    if ((position->getIsPlaying() || position->getIsRecording()) && position->getTimeInSamples().hasValue())
+      engine_.correctToTime(*position->getTimeInSamples());
+  }
 
   processControlChanges();
   processModulationChanges();
 
-  MidiBuffer keyboard_messages = midi_messages;
-  processKeyboardEvents(keyboard_messages, total_samples);
+  keyboard_state_->processNextMidiBuffer(midi_messages, 0, total_samples, false); // only to know which notes are held
 
   for (int sample_offset = 0; sample_offset < total_samples;) {
     int num_samples = std::min<int>(total_samples - sample_offset, MAX_BUFFER_PROCESS);
@@ -191,37 +151,46 @@ bool HelmPlugin::hasEditor() const {
 }
 
 AudioProcessorEditor* HelmPlugin::createEditor() {
+#if HEADLESS
+  return nullptr;
+#else
   return new HelmEditor(*this);
+#endif
 }
 
-void HelmPlugin::parameterChanged(std::string name, mopo::mopo_float value) {
+void HelmPlugin::parameterChanged(const std::string& name, mopo::mopo_float value) {
   valueChangedExternal(name, value);
 }
 
-void HelmPlugin::loadPatches() {
-  all_patches_ = LoadSave::getAllPatches();
+void HelmPlugin::patchSelectedThroughMidi(int bank, int folder, int patch) {
+  if (find_patch && loadPatchText(find_patch(bank, folder, patch)))
+    updateHostDisplay(ChangeDetails().withParameterInfoChanged(true).withNonParameterStateChanged(true));
+}
+
+bool HelmPlugin::loadPatchText(const String& text) {
+  var state;
+  if (JSON::parse(text, state).failed() || !state.isObject())
+    return false;
+
+  loadFromVar(state);
+  return true;
 }
 
 void HelmPlugin::getStateInformation(MemoryBlock& dest_data) {
-  var state = LoadSave::stateToVar(this, save_info_, getCallbackLock());
-  String data_string = JSON::toString(state);
-  MemoryOutputStream stream;
-  stream.writeString(data_string);
-  dest_data.append(stream.getData(), stream.getDataSize());
+  MemoryOutputStream stream(dest_data, false);
+  stream.writeString(JSON::toString(LoadSave::stateToVar(this, save_info_)));
 }
 
 void HelmPlugin::setStateInformation(const void* data, int size_in_bytes) {
-  set_state_time_ = Time::getMillisecondCounter();
-
   MemoryInputStream stream(data, size_in_bytes, false);
-  String data_string = stream.readEntireStreamAsString();
-  var state;
-  if (JSON::parse(data_string, state).wasOk())
-    LoadSave::varToState(this, save_info_, state);
+  if (!loadPatchText(stream.readEntireStreamAsString()))
+    return;
 
+#if !HEADLESS
   SynthGuiInterface* editor = getGuiInterface();
   if (editor)
     editor->updateFullGui();
+#endif
 }
 
 AudioProcessor* JUCE_CALLTYPE createPluginFilter() {

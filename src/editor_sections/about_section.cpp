@@ -25,7 +25,6 @@
 
 #define LOGO_WIDTH 128
 #define INFO_WIDTH 470
-#define STANDALONE_INFO_HEIGHT 550
 #define PLUGIN_INFO_HEIGHT 227
 #define PADDING_X 25
 #define PADDING_Y 15
@@ -48,13 +47,6 @@ AboutSection::AboutSection(String name) : Overlay(name) {
                                false, Justification::right);
   free_software_link_->setColour(HyperlinkButton::textColourId, Colour(0xffffd740));
   addAndMakeVisible(free_software_link_);
-
-  check_for_updates_ = new ToggleButton();
-  check_for_updates_->setToggleState(LoadSave::shouldCheckForUpdates(),
-                                     NotificationType::dontSendNotification);
-  check_for_updates_->setLookAndFeel(TextLookAndFeel::instance());
-  check_for_updates_->addListener(this);
-  addAndMakeVisible(check_for_updates_);
 
   animate_ = new ToggleButton();
   animate_->setToggleState(LoadSave::shouldAnimateWidgets(),
@@ -99,7 +91,7 @@ void AboutSection::paint(Graphics& g) {
                                                BinaryData::helm_icon_128_1x_pngSize);
   shadow.drawForImage(g, helm_small);
 
-  const Desktop::Displays::Display& display = Desktop::getInstance().getDisplays().getMainDisplay();
+  const Displays::Display& display = *Desktop::getInstance().getDisplays().getPrimaryDisplay();
   if (display.scale > 1.5) {
     Image helm = ImageCache::getFromMemory(BinaryData::helm_icon_128_2x_png,
                                            BinaryData::helm_icon_128_2x_pngSize);
@@ -135,10 +127,6 @@ void AboutSection::paint(Graphics& g) {
              info_rect.getWidth() - 2 * PADDING_X, 20.0f, Justification::topRight);
 
   g.setFont(Fonts::instance()->proportional_light().withPointHeight(12.0));
-  g.drawText(TRANS("Check for updates"),
-             0.0f, 141.0f,
-             info_rect.getWidth() - 2 * PADDING_X - 1.5 * BUTTON_WIDTH,
-             20.0f, Justification::topRight);
   g.drawText(TRANS("Animate graphics"),
              0.0f, 141.0f,
              273.0f - PADDING_X - 0.5 * BUTTON_WIDTH,
@@ -162,9 +150,6 @@ void AboutSection::resized() {
   free_software_link_->setBounds(info_rect.getRight() - PADDING_X - software_link_width,
                                  info_rect.getY() + PADDING_Y + 105.0f, software_link_width, 20.0f);
 
-  check_for_updates_->setBounds(info_rect.getRight() - PADDING_X - BUTTON_WIDTH,
-                                info_rect.getY() + PADDING_Y + 140.0f, BUTTON_WIDTH, BUTTON_WIDTH);
-
   animate_->setBounds(info_rect.getX() + 273.0f,
                       info_rect.getY() + PADDING_Y + 140.0f, BUTTON_WIDTH, BUTTON_WIDTH);
 
@@ -180,12 +165,6 @@ void AboutSection::resized() {
                                  size_width, size_height);
   size_button_small_->setBounds(size_button_normal_->getX() - size_padding - size_width, size_y,
                                 size_width, size_height);
-
-  if (device_selector_) {
-    int y = size_button_extra_large_->getBottom() + PADDING_Y;
-    device_selector_->setBounds(info_rect.getX(), y,
-                                info_rect.getWidth(), info_rect.getBottom() - y);
-  }
 }
 
 void AboutSection::mouseUp(const MouseEvent &e) {
@@ -193,31 +172,8 @@ void AboutSection::mouseUp(const MouseEvent &e) {
     setVisible(false);
 }
 
-void AboutSection::setVisible(bool should_be_visible) {
-  if (should_be_visible && device_selector_.get() == nullptr) {
-    SynthGuiInterface* parent = findParentComponentOfClass<SynthGuiInterface>();
-    AudioDeviceManager* device_manager = parent->getAudioDeviceManager();
-    if (device_manager) {
-      device_selector_ = new AudioDeviceSelectorComponent(*device_manager, 0, 0,
-                                                          mopo::NUM_CHANNELS, mopo::NUM_CHANNELS,
-                                                          true, false, false, false);
-      device_selector_->setLookAndFeel(TextLookAndFeel::instance());
-      addAndMakeVisible(device_selector_);
-      Rectangle<int> info_rect = getInfoRect();
-      int y = info_rect.getY() + LOGO_WIDTH + 2 * PADDING_Y;
-      device_selector_->setBounds(info_rect.getX(), y,
-                                  info_rect.getWidth(), info_rect.getBottom() - y);
-      resized();
-    }
-  }
-
-  Overlay::setVisible(should_be_visible);
-}
-
 void AboutSection::buttonClicked(Button* clicked_button) {
-  if (clicked_button == check_for_updates_)
-    LoadSave::saveUpdateCheckConfig(check_for_updates_->getToggleState());
-  else if (clicked_button == animate_) {
+  if (clicked_button == animate_) {
     LoadSave::saveAnimateWidgets(animate_->getToggleState());
 
     SynthSection* parent = findParentComponentOfClass<SynthSection>();
@@ -237,7 +193,7 @@ void AboutSection::buttonClicked(Button* clicked_button) {
 }
 
 Rectangle<int> AboutSection::getInfoRect() {
-  int info_height = device_selector_ ? STANDALONE_INFO_HEIGHT : PLUGIN_INFO_HEIGHT;
+  int info_height = PLUGIN_INFO_HEIGHT;
   int x = (getWidth() - INFO_WIDTH) / 2;
   int y = (getHeight() - info_height) / 2;
   return Rectangle<int>(x, y, INFO_WIDTH, info_height);

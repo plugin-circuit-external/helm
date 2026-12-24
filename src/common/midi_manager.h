@@ -20,6 +20,7 @@
 #include "JuceHeader.h"
 #include "common.h"
 #include "helm_common.h"
+#include <atomic>
 #include <string>
 #include <map>
 
@@ -29,7 +30,7 @@ namespace mopo {
   class HelmEngine;
 } // namespace mopo
 
-class MidiManager : public MidiInputCallback {
+class MidiManager {
   public:
     typedef std::map<int, std::map<std::string, const mopo::ValueDetails*>> midi_map;
 
@@ -38,7 +39,8 @@ class MidiManager : public MidiInputCallback {
         virtual ~Listener() { }
         virtual void valueChangedThroughMidi(const std::string& name,
                                              mopo::mopo_float value) = 0;
-        virtual void patchChangedThroughMidi(File patch) = 0;
+        // Main thread. Negative numbers: none selected.
+        virtual void patchSelectedThroughMidi(int bank, int folder, int patch) = 0;
     };
 
     MidiManager(SynthBase* synth, MidiKeyboardState* keyboard_state,
@@ -52,41 +54,29 @@ class MidiManager : public MidiInputCallback {
     void processMidiMessage(const MidiMessage &midi_message, int sample_position = 0);
     bool isMidiMapped(const std::string& name) const;
 
-    void setSampleRate(double sample_rate);
-    void removeNextBlockOfMessages(MidiBuffer& buffer, int num_samples);
-    void replaceKeyboardMessages(MidiBuffer& buffer, int num_samples);
+    // Main thread: the audio thread leaves learning a controller and loading a patch to it.
+    bool needsMainThread() const { return learned_controller_ >= 0 || selected_patch_ >= 0; }
+    bool runMainThread(); // returns whether the state has changed
+    bool takeMapChanged() { return std::exchange(map_changed_, false); }
 
     midi_map getMidiLearnMap() { return midi_learn_map_; }
-    void setMidiLearnMap(midi_map midi_learn_map) { midi_learn_map_ = midi_learn_map; }
-
-    // MidiInputCallback
-    void handleIncomingMidiMessage(MidiInput *source, const MidiMessage &midi_message) override;
-
-    struct PatchLoadedCallback : public CallbackMessage {
-      PatchLoadedCallback(Listener* lis, File pat) : listener(lis), patch(pat) { }
-
-      void messageCallback() override {
-        if (listener)
-          listener->patchChangedThroughMidi(patch);
-      }
-
-      Listener* listener;
-      File patch;
-    };
+    void setMidiLearnMap(const midi_map& midi_learn_map);
 
   protected:
     SynthBase* synth_;
     mopo::HelmEngine* engine_;
     MidiKeyboardState* keyboard_state_;
-    MidiMessageCollector midi_collector_;
     std::map<std::string, String>* gui_state_;
     Listener* listener_;
     int current_bank_;
     int current_folder_;
     int current_patch_;
 
-    const mopo::ValueDetails* armed_value_;
-    midi_map midi_learn_map_;
+    std::atomic<const mopo::ValueDetails*> armed_value_;
+    std::atomic<int> learned_controller_ { -1 };
+    std::atomic<int> selected_patch_ { -1 }; // 7 bits patch, 8 bits folder + 1, 8 bits bank + 1
+    midi_map midi_learn_map_; // the audio thread reads it: only to be changed under its lock
+    bool map_changed_ = false;
 };
 
 #endif // MIDI_MANAGER_H

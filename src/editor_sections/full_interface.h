@@ -23,7 +23,6 @@
 #include "about_section.h"
 #include "arp_section.h"
 #include "bpm_section.h"
-#include "contribute_section.h"
 #include "global_tool_tip.h"
 #include "open_gl_modulation_manager.h"
 #include "oscilloscope.h"
@@ -35,7 +34,6 @@
 #include "patch_selector.h"
 #include "synthesis_interface.h"
 #include "synth_section.h"
-#include "update_check_section.h"
 
 class FullInterface : public SynthSection, public OpenGLRenderer {
   public:
@@ -67,6 +65,7 @@ class FullInterface : public SynthSection, public OpenGLRenderer {
     void setFocus() { synthesis_interface_->setFocus(); }
     void notifyChange() { patch_selector_->setModified(true); }
     void notifyFresh();
+    void rescanPatches() { patch_browser_->rescan(); }
     void externalPatchLoaded(File patch) { patch_browser_->externalPatchLoaded(patch); }
 
   private:
@@ -76,8 +75,6 @@ class FullInterface : public SynthSection, public OpenGLRenderer {
     ScopedPointer<SynthSlider> arp_tempo_;
 
     ScopedPointer<AboutSection> about_section_;
-    ScopedPointer<ContributeSection> contribute_section_;
-    ScopedPointer<UpdateCheckSection> update_check_section_;
     ScopedPointer<Component> standalone_settings_section_;
     ScopedPointer<ImageButton> logo_button_;
     ScopedPointer<ArpSection> arp_section_;
