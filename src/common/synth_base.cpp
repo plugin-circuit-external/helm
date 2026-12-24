@@ -242,12 +242,13 @@ bool SynthBase::loadFromFile(File patch) {
   return false;
 }
 
-void SynthBase::exportToFile(Component* owner, std::function<void()> done) {
+void SynthBase::exportToFile(Component* owner) {
 #if !HEADLESS
-  File suggestion = File::getSpecialLocation(File::userHomeDirectory).getChildFile(save_info_["patch_name"]);
-  browseForFileToSave(owner, "Export Patch", suggestion, mopo::PATCH_EXTENSION, [this, done](const File& file) {
-    saveToFile(file);
-    done();
+  String name = save_info_["patch_name"].isEmpty() ? TRANS("init") : save_info_["patch_name"];
+  File suggestion = File::getSpecialLocation(File::userHomeDirectory).getChildFile(name);
+  // A download: the patch keeps its name and place.
+  browseForFileToSave(owner, "Export Patch", suggestion, mopo::PATCH_EXTENSION, [this](const File& file) {
+    file.replaceWithText(JSON::toString(saveToVar(save_info_["author"])));
   });
 #endif
 }

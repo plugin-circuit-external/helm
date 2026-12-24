@@ -155,7 +155,7 @@ void PatchSelector::buttonClicked(Button* clicked_button) {
       return;
 
     SynthBase* synth = parent->getSynth();
-    synth->exportToFile(this, [parent, synth]() { parent->externalPatchLoaded(synth->getActiveFile()); });
+    synth->exportToFile(this);
   }
   else if (clicked_button == prev_patch_)
     browser_->loadPrevPatch();

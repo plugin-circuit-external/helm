@@ -12,6 +12,7 @@ Build: `scripts/build-port.sh ../helm` in `circuit-forge`.
 - the original editor in OpenGL, level meter, oscilloscope, envelope and LFO positions
 - patch browser with all factory patches, search, saving a patch and finding it after the page was reopened
 - modulation: choosing a source, setting amounts, the rings around the knobs
+- exporting and importing patches and banks
 - MIDI learn, patches chosen by bank select and program change, stutter, arpeggiator
 
 The sound is the original's: all 274 factory patches, rendered natively for Intel by the original engine and by this one, are
@@ -22,7 +23,7 @@ identical to the bit.
 - Whether saved patches survive a restart depends on the host giving the plugin a folder. In the test page they live in memory.
 - The standalone's computer keyboard, audio settings and MIDI inputs are not there. The host has them.
 
-Not tested: importing and exporting banks, MPE, the page in a native host, long sessions.
+Not tested: MPE, the page in a native host, long sessions.
 
 ## What was changed
 

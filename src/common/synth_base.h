@@ -70,7 +70,7 @@ class SynthBase : public MidiManager::Listener {
 
     void loadInitPatch();
     bool loadFromFile(File patch);
-    void exportToFile(Component* owner, std::function<void()> done);
+    void exportToFile(Component* owner);
     bool saveToFile(File patch);
     bool saveToActiveFile();
     File getActiveFile() { return active_file_; }
