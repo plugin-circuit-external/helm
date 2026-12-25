@@ -367,6 +367,10 @@ File LoadSave::getDataDirectory() {
   return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("Helm");
 }
 
+File LoadSave::getChild(const File& directory, const String& name) {
+  return directory.getChildFile("./" + name);
+}
+
 File LoadSave::getConfigFile() {
   return getDataDirectory().getChildFile("settings.config");
 }
@@ -729,11 +733,11 @@ File LoadSave::getDidPayInitiallyFile() {
 
 #if !HEADLESS
 void LoadSave::exportBank(Component* owner, String bank_name) {
-  File suggestion = File::getSpecialLocation(File::userHomeDirectory).getChildFile(bank_name);
+  File suggestion = getChild(File::getSpecialLocation(File::userHomeDirectory), bank_name);
   browseForFileToSave(owner, "Export Bank As", suggestion, EXPORTED_BANK_EXTENSION, [bank_name](const File& file) {
     File banks_dir = getBankDirectory();
     Array<File> patches;
-    banks_dir.getChildFile(bank_name).findChildFiles(patches, File::findFiles, true,
+    getChild(banks_dir, bank_name).findChildFiles(patches, File::findFiles, true,
                                                      String("*.") + mopo::PATCH_EXTENSION);
     ZipFile::Builder zip_builder;
     for (File patch : patches)

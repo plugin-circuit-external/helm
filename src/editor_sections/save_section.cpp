@@ -247,7 +247,7 @@ void SaveSection::save() {
   if (patch_name.length() == 0)
     return;
 
-  File save_file = folder.getChildFile(patch_name);
+  File save_file = LoadSave::getChild(folder, patch_name);
   parent->getSynth()->setAuthor(author_->getText());
   parent->getSynth()->saveToFile(save_file);
 
@@ -263,7 +263,7 @@ void SaveSection::createNewBank() {
     return;
 
   File banks_dir = LoadSave::getBankDirectory();
-  File new_bank = banks_dir.getChildFile(bank_name);
+  File new_bank = LoadSave::getChild(banks_dir, bank_name);
   if (!new_bank.exists())
     new_bank.createDirectory();
 
@@ -285,7 +285,7 @@ void SaveSection::createNewFolder() {
     return;
   File bank_dir = banks_model_->getFileAtRow(selected_rows[0]);
 
-  File new_folder = bank_dir.getChildFile(folder_name);
+  File new_folder = LoadSave::getChild(bank_dir, folder_name);
   if (!new_folder.exists())
     new_folder.createDirectory();
 

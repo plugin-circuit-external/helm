@@ -37,7 +37,7 @@ exchange beside parameters. In `mopo/` and `src/`:
 - **Left out:** the page that asks for money and the check for updates, which talk to the original's server.
 - **Bugs of the original:** the sub oscillator's phase only wrapped on Intel (`fixed_point_oscillator`), uninitialised
   pointers (`helm_voice_handler`), crashes with damaged states (`load_save`), parameter texts of the current value instead of
-  the one asked for (`value_bridge`).
+  the one asked for (`value_bridge`), banks, folders and patches whose name starts with `~` were lost (`LoadSave::getChild`).
 
 ## Licences in the source tree
 

@@ -10,7 +10,7 @@
 namespace
 {
 /** Which patch a MIDI program change means: bank and folder are counted in the order of the browser. */
-juce::String findPatch (const helm_sync::FileSync& files, int bankIndex, int folderIndex, int patchIndex)
+juce::String findPatch (const wclap_juce::FileSync& files, int bankIndex, int folderIndex, int patchIndex)
 {
     struct Patch
     {
@@ -81,10 +81,8 @@ struct HelmPage final : wclap_juce::PageExtension
 
     void receive (juce::AudioProcessor& processor, uint8_t type, const void* payload, size_t size) override
     {
-        const auto* bytes = static_cast<const uint8_t*> (payload);
-
         if (type == helm_sync::kFile)
-            files.receive (bytes, size);
+            files.receive (payload, size);
         else if (type == helm_sync::kEdit)
             pageEditedState = helm_sync::applyEdits (static_cast<HelmPlugin&> (processor), juce::JSON::fromString (juce::String::fromUTF8 (static_cast<const char*> (payload), (int) size)));
     }
@@ -167,7 +165,7 @@ private:
     }
 
     bool justOpened = false, sendingFiles = false;
-    helm_sync::FileSync files;
+    wclap_juce::FileSync files { LoadSave::getDataDirectory() };
     std::vector<mopo::Output*> displayed;
     mopo::Output* peaks = nullptr;
     std::vector<uint8_t> sentStatus;

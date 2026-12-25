@@ -245,7 +245,7 @@ bool SynthBase::loadFromFile(File patch) {
 void SynthBase::exportToFile(Component* owner) {
 #if !HEADLESS
   String name = save_info_["patch_name"].isEmpty() ? TRANS("init") : save_info_["patch_name"];
-  File suggestion = File::getSpecialLocation(File::userHomeDirectory).getChildFile(name);
+  File suggestion = LoadSave::getChild(File::getSpecialLocation(File::userHomeDirectory), name);
   // A download: the patch keeps its name and place.
   browseForFileToSave(owner, "Export Patch", suggestion, mopo::PATCH_EXTENSION, [this](const File& file) {
     file.replaceWithText(JSON::toString(saveToVar(save_info_["author"])));
@@ -255,7 +255,7 @@ void SynthBase::exportToFile(Component* owner) {
 
 bool SynthBase::saveToFile(File patch) {
   if (patch.getFileExtension() != String(mopo::PATCH_EXTENSION))
-    patch = patch.withFileExtension(String(mopo::PATCH_EXTENSION));
+    patch = LoadSave::getChild(patch.getParentDirectory(), patch.getFileNameWithoutExtension() + "." + mopo::PATCH_EXTENSION);
 
   File parent = patch.getParentDirectory();
   setFolderName(parent.getFileNameWithoutExtension());

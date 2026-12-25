@@ -29,17 +29,23 @@ inline void browseForFileToOpen(Component* owner, const String& title, const Fil
                       });
 }
 
+/** getSiblingFile() and withFileExtension() take a name that starts with "~" for an absolute path. */
+inline File withExtension(const File& directory, const String& name, const String& extension) {
+  String stem = name.contains(".") ? name.upToLastOccurrenceOf(".", false, false) : name;
+  return directory.getChildFile("./" + stem + "." + extension);
+}
+
 /** The file has the extension, whatever the user typed. */
 inline void browseForFileToSave(Component* owner, const String& title, const File& start, const String& extension,
                                 std::function<void(const File&)> callback) {
   File suggestion = start;
   if (start != File())
-    suggestion = start.getSiblingFile(File::createLegalFileName(start.getFileName())).withFileExtension(extension);
+    suggestion = withExtension(start.getParentDirectory(), File::createLegalFileName(start.getFileName()), extension);
   file_dialog::launch(owner, title, suggestion, "*." + extension,
                       FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles |
                           FileBrowserComponent::warnAboutOverwriting,
                       [callback = std::move(callback), extension](const File& file) {
-                        callback(file.withFileExtension(extension));
+                        callback(withExtension(file.getParentDirectory(), file.getFileName(), extension));
                       });
 }
 

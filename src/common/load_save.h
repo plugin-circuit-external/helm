@@ -67,6 +67,8 @@ class LoadSave {
     static String getLicense(var state);
 
     static File getDataDirectory();
+    // Unlike getChildFile() also for names that start with "~".
+    static File getChild(const File& directory, const String& name);
     static File getConfigFile();
     static var getConfigVar();
     static bool isInstalled();

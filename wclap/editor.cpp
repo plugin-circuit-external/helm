@@ -88,7 +88,7 @@ struct App final : private juce::MidiKeyboardState::Listener
             bridge->sendPluginFrame (helm_sync::kEdit, text.data(), text.size());
         }
 
-        if (hasUserFiles && timeMs - lastFiles > 1000.0)
+        if (hasUserFiles && timeMs - lastFiles > 100.0)
         {
             lastFiles = timeMs;
             files.sendChanges ([this] (const std::vector<uint8_t>& payload) { bridge->sendPluginFrame (helm_sync::kFile, payload.data(), payload.size()); }, 4 << 20);
@@ -188,7 +188,7 @@ private:
             bridge->sendMidi (juce::MidiMessage::noteOff (channel, note, velocity));
     }
 
-    helm_sync::FileSync files;
+    wclap_juce::FileSync files { LoadSave::getDataDirectory() };
     juce::Array<juce::var> edits;
     std::vector<mopo::Output*> displayed;
     mopo::Output* peaks = nullptr;
