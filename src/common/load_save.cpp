@@ -732,6 +732,46 @@ File LoadSave::getDidPayInitiallyFile() {
 }
 
 #if !HEADLESS
+namespace {
+  // An imported patch never replaces another one: it gets a free name. One that is already there isn't added again.
+  void importPatches(ZipFile& zip) {
+    File banks_dir = LoadSave::getBankDirectory();
+    for (int i = 0; i < zip.getNumEntries(); ++i) {
+      String path = zip.getEntry(i)->filename.replaceCharacter('\\', '/');
+      File target = LoadSave::getChild(banks_dir, path);
+      if (!target.isAChildOf(banks_dir))
+        continue;
+      if (path.endsWithChar('/')) {
+        target.createDirectory();
+        continue;
+      }
+
+      std::unique_ptr<InputStream> stream(zip.createStreamForEntry(i));
+      MemoryBlock contents;
+      if (stream == nullptr || stream->readIntoMemoryBlock(contents) == 0)
+        continue;
+
+      File folder = target.getParentDirectory();
+      Array<File> others = folder.findChildFiles(File::findFiles, false);
+      String name = target.getFileNameWithoutExtension(), extension = target.getFileExtension();
+      bool is_here = false;
+      for (int number = 2; !is_here; ++number) {
+        // The host's file system may not tell upper from lower case.
+        const File* other = std::find_if(others.begin(), others.end(), [&](const File& file) {
+          return file.getFileName().equalsIgnoreCase(target.getFileName());
+        });
+        if (other == others.end())
+          break;
+        MemoryBlock other_contents;
+        is_here = other->loadFileAsData(other_contents) && other_contents == contents;
+        target = LoadSave::getChild(folder, name + " " + String(number) + extension);
+      }
+      if (!is_here && folder.createDirectory().wasOk())
+        target.replaceWithData(contents.getData(), contents.getSize());
+    }
+  }
+} // namespace
+
 void LoadSave::exportBank(Component* owner, String bank_name) {
   File suggestion = getChild(File::getSpecialLocation(File::userHomeDirectory), bank_name);
   browseForFileToSave(owner, "Export Bank As", suggestion, EXPORTED_BANK_EXTENSION, [bank_name](const File& file) {
@@ -752,7 +792,8 @@ void LoadSave::exportBank(Component* owner, String bank_name) {
 void LoadSave::importBank(Component* owner, std::function<void()> done) {
   browseForFileToOpen(owner, "Import Bank", File::getSpecialLocation(File::userHomeDirectory),
                       String("*.") + EXPORTED_BANK_EXTENSION, [done](const File& file) {
-    ZipFile(file).uncompressTo(getBankDirectory());
+    ZipFile zip(file);
+    importPatches(zip);
     done();
   });
 }

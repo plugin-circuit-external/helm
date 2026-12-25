@@ -34,6 +34,7 @@ exchange beside parameters. In `mopo/` and `src/`:
   getting the stutter's memory happen on the main thread (`updateRouting`, `allocateMemory`), values arrive as atomics
   (`SharedValue`), MIDI learn and program changes are handed over (`midi_manager`), the arpeggiator has no map any more.
 - **JUCE 8 instead of the bundled JUCE:** asynchronous file dialogs, displays, playhead.
+- **Importing a bank** never replaces a patch: one with the name of another patch gets a free name, like "Lead 2".
 - **Left out:** the page that asks for money and the check for updates, which talk to the original's server.
 - **Bugs of the original:** the sub oscillator's phase only wrapped on Intel (`fixed_point_oscillator`), uninitialised
   pointers (`helm_voice_handler`), crashes with damaged states (`load_save`), parameter texts of the current value instead of
