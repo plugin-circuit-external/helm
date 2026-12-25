@@ -88,6 +88,8 @@ void LoadSave::loadControls(SynthBase* synth,
     String name = control.first;
     if (properties.contains(name)) {
       mopo::mopo_float value = properties[name];
+      if (!std::isfinite(value))
+        value = mopo::Parameters::getDetails(control.first).default_value;
       synth->valueChanged(control.first, value);
     }
     else {
@@ -109,7 +111,7 @@ void LoadSave::loadModulations(SynthBase* synth,
     std::string source = mod->getProperty("source").toString().toStdString();
     std::string destination = mod->getProperty("destination").toString().toStdString();
     mopo::mopo_float amount = mod->getProperty("amount");
-    if (amount != 0.0 && synth->canModulate(source, destination))
+    if (std::isfinite(amount) && amount != 0.0 && synth->canModulate(source, destination))
       synth->setModulationAmount(synth->getModulationBank().get(source, destination), amount);
   }
 }
