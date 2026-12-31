@@ -81,6 +81,19 @@ var LoadSave::stateToVar(SynthBase* synth,
   return state_object;
 }
 
+// Keeps the values of a damaged patch within the range of their controls: some of them never let a note end.
+static mopo::mopo_float limitValue(const std::string& name, mopo::mopo_float value) {
+  const mopo::ValueDetails details = mopo::Parameters::getDetails(name);
+  if (!std::isfinite(value))
+    return details.default_value;
+  // factory patches go beyond these, by less than the range
+  const bool wide = name == "distortion_drive" || name == "stutter_frequency" || name == "cutoff";
+  const mopo::mopo_float beyond = wide ? details.max - details.min : 0.0;
+  value = jlimit(details.min - beyond, details.max + beyond, value);
+  // a switch is off or on: some places compare with 0, others round
+  return details.steps == 2 ? std::round(value) : value;
+}
+
 void LoadSave::loadControls(SynthBase* synth,
                             const NamedValueSet& properties) {
   mopo::control_map controls = synth->getControls();
@@ -88,9 +101,7 @@ void LoadSave::loadControls(SynthBase* synth,
     String name = control.first;
     if (properties.contains(name)) {
       mopo::mopo_float value = properties[name];
-      if (!std::isfinite(value))
-        value = mopo::Parameters::getDetails(control.first).default_value;
-      synth->valueChanged(control.first, value);
+      synth->valueChanged(control.first, limitValue(control.first, value));
     }
     else {
       synth->valueChanged(control.first, mopo::Parameters::getDetails(control.first).default_value);
